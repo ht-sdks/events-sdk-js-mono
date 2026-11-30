@@ -9,7 +9,8 @@ env:
 
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    # Playwright Chromium in the Node 22 job requires a supported Ubuntu image.
+    runs-on: ${{ matrix.node-version == 22 && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       matrix:
         node-version: [22, 24, 26]
