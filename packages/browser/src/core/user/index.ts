@@ -309,8 +309,20 @@ export class User {
     if (this.options.disable) {
       return
     }
+    const previousSession = this.sessionStore.getAndSync(this.seshKey)
     this.sessionStore.clear(this.seshKey)
     const session = generateManualTrackingSession(sessionId)
+    if (this.options.sessions?.enrich) {
+      const pendingEnrichment = previousSession?.sessionStart
+        ? previousSession.pendingEnrichment
+        : undefined
+      session.pendingEnrichment = pendingEnrichment ?? {
+        sessionIndex: previousSession?.enrichment
+          ? previousSession.enrichment.sessionIndex + 1
+          : 0,
+        previousSessionId: previousSession?.id ?? null,
+      }
+    }
     this.sessionStore.set(this.seshKey, session)
   }
 
@@ -382,6 +394,17 @@ export class User {
     }
 
     const isManualSessionStart = session?.manualTrack && session?.sessionStart
+    if (isManualSessionStart && session.pendingEnrichment) {
+      if (this.options.sessions?.enrich && event) {
+        session.enrichment = {
+          ...session.pendingEnrichment,
+          eventIndex: 0,
+          firstEventId: event.messageId,
+          firstEventTimestamp: timestampToISOString(event.timestamp),
+        }
+      }
+      delete session.pendingEnrichment
+    }
     session = updateSessionExpiration(session)
     this.saveSessionAfterEvent(session, event)
     return {

@@ -513,6 +513,76 @@ describe('Event Factory', () => {
       // })
     })
 
+    it('enriches a manual session started after an automatic session', () => {
+      user = new User({ sessions: { enrich: true } })
+      factory = new EventFactory(user)
+
+      const automatic = factory.track('Automatic session')
+      const sessionId = 1234567890
+      user.startManualSession(sessionId)
+      expect(user.sessionId()).toBe(sessionId)
+
+      const timestamp = '2026-11-20T12:00:00.000Z'
+      const first = factory.track('First manual event', {}, { timestamp })
+      const second = factory.track('Second manual event')
+      const session = {
+        sessionId,
+        sessionIndex: 1,
+        previousSessionId: automatic.context?.sessionId,
+        firstEventId: first.messageId,
+        firstEventTimestamp: timestamp,
+      }
+
+      expect(first.context).toMatchObject({ sessionId, sessionStart: true })
+      expect(first.context?.session).toEqual({
+        ...session,
+        eventIndex: 0,
+        sessionStart: true,
+      })
+      expect(second.context?.sessionStart).toBeUndefined()
+      expect(second.context?.session).toEqual({ ...session, eventIndex: 1 })
+    })
+
+    it('keeps the preceding session when replacing a pending manual session', () => {
+      user = new User({ sessions: { enrich: true } })
+      factory = new EventFactory(user)
+
+      const automatic = factory.track('Automatic session')
+      user.startManualSession(1234567890)
+      const sessionId = 1234567891
+      user.startManualSession(sessionId)
+
+      const manual = factory.track('First event in the replacement session')
+      expect(manual.context?.session).toMatchObject({
+        sessionId,
+        sessionStart: true,
+        sessionIndex: 1,
+        eventIndex: 0,
+        previousSessionId: automatic.context?.sessionId,
+      })
+    })
+
+    it('keeps a manual session flat when its first event is processed with enrichment off', () => {
+      user = new User({ sessions: { enrich: true } })
+      factory = new EventFactory(user)
+      const sessionId = 1234567890
+      user.startManualSession(sessionId)
+
+      const optedOut = new EventFactory(new User())
+      const first = optedOut.track('First manual event')
+      expect(first.context).toMatchObject({ sessionId, sessionStart: true })
+      expect(first.context?.session).toBeUndefined()
+
+      const stored = JSON.parse(localStorage.getItem('htjs_sesh') ?? '{}')
+      expect(stored).not.toHaveProperty('enrichment')
+      expect(stored).not.toHaveProperty('pendingEnrichment')
+
+      const second = factory.track('Second manual event')
+      expect(second.context?.sessionId).toBe(sessionId)
+      expect(second.context?.sessionStart).toBeUndefined()
+      expect(second.context?.session).toBeUndefined()
+    })
+
     it.each([
       { autoTrack: false, enrich: true },
       { timeout: 10_000 },

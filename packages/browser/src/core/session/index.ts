@@ -31,6 +31,10 @@ export type SessionInfo = {
   id?: number
   sessionStart?: boolean
   enrichment?: SessionEnrichment
+  pendingEnrichment?: Pick<
+    SessionEnrichment,
+    'sessionIndex' | 'previousSessionId'
+  >
 }
 
 export type BaseSessionContext = {
