@@ -1,3 +1,20 @@
+let pageHiding = false
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(
+    'pagehide',
+    (event) => {
+      if (event.isTrusted) pageHiding = true
+    },
+    true
+  )
+  window.addEventListener('pageshow', () => {
+    pageHiding = false
+  })
+}
+
+export const isPageHiding = (): boolean => pageHiding
+
 /**
  * Register event listener on document that fires when:
  * * tab change or tab close (in mobile or desktop)

@@ -39,3 +39,9 @@ jobs:
         working-directory: packages/browser
 
       - run: npm run test
+
+      - name: Test Browser navigation in Chromium
+        if: matrix.node-version == 22
+        run: |
+          npx playwright install --with-deps chromium
+          node --test packages/browser/e2e-tests/pagehide.test.cjs

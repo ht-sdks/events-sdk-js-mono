@@ -90,6 +90,7 @@ function mutex(key: string, onUnlock: Function, attempt = 0): void {
 
 export class PersistedPriorityQueue extends PriorityQueue<Context> {
   private persistedIds = new Set<string>()
+  private checkpoint: (items: Context[], pending: Context[]) => void
 
   constructor(
     maxAttempts: number,
@@ -118,12 +119,10 @@ export class PersistedPriorityQueue extends PriorityQueue<Context> {
       }
     })
 
-    window.addEventListener('pagehide', () => {
-      // Checkpoint pending requests without adding them to the live retry queue.
-      const items = [...this.queue, ...this.future]
+    this.checkpoint = (items, pendingItems) => {
       const attempts = { ...this.seen }
       // Reserve recovery attempts without consuming the live retry budget.
-      for (const item of pending()) {
+      for (const item of pendingItems) {
         attempts[item.id] = this.getAttempts(item) + 1
         if (attempts[item.id] <= this.maxAttempts) items.push(item)
       }
@@ -145,7 +144,14 @@ export class PersistedPriorityQueue extends PriorityQueue<Context> {
           console.error(err)
         }
       }
+    }
+    window.addEventListener('pagehide', () => {
+      this.checkpoint([...this.queue, ...this.future], pending())
     })
+  }
+
+  checkpointPending(item: Context): void {
+    this.checkpoint([], [item])
   }
 
   acknowledge(item: Context): void {
