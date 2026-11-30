@@ -15,6 +15,7 @@ import {
 import { decryptRudderValue, decryptRudderHtValue } from './migrate'
 import {
   SessionContext,
+  SessionEvent,
   SessionInfo,
   generateAutoTrackingSession,
   generateManualTrackingSession,
@@ -22,6 +23,7 @@ import {
   updateSessionExpiration,
 } from '../session'
 import type { HTTPCookieService } from '../http-cookies'
+import { timestampToISOString } from '../timestamp'
 
 export type ID = string | null | undefined
 
@@ -50,6 +52,7 @@ export interface UserOptions {
   sessions?: {
     autoTrack?: boolean
     timeout?: number // milliseconds
+    enrich?: boolean
   }
 
   /**
@@ -70,6 +73,7 @@ const defaults = {
   },
   sessions: {
     autoTrack: true,
+    enrich: false,
   },
 }
 
@@ -110,6 +114,19 @@ export class User {
 
   constructor(options: UserOptions = defaults, cookieOptions?: CookieOptions) {
     this.options = { ...defaults, ...options }
+
+    const sessions = options.sessions
+    if (
+      sessions?.enrich === true &&
+      sessions.autoTrack === undefined &&
+      sessions.timeout === undefined
+    ) {
+      this.options.sessions = {
+        ...sessions,
+        autoTrack: defaults.sessions.autoTrack,
+      }
+    }
+
     this.cookieOptions = cookieOptions
 
     this.idKey = options.cookie?.key ?? defaults.cookie.key
@@ -301,7 +318,27 @@ export class User {
     this.sessionStore.clear(this.seshKey)
   }
 
-  private getAndUpdateSessionInfo(): SessionInfo | null {
+  private saveSessionAfterEvent(
+    session: SessionInfo,
+    event?: SessionEvent
+  ): void {
+    const enrichment = session.enrichment
+
+    if (this.options.sessions?.enrich && event && enrichment) {
+      this.sessionStore.set(this.seshKey, {
+        ...session,
+        enrichment: {
+          ...enrichment,
+          eventIndex: enrichment.eventIndex + 1,
+        },
+      })
+      return
+    }
+
+    this.sessionStore.set(this.seshKey, session)
+  }
+
+  private getAndUpdateSessionInfo(event?: SessionEvent): SessionInfo | null {
     if (this.options.disable) {
       return null
     }
@@ -311,33 +348,69 @@ export class User {
     if (session == null) {
       if (this.options?.sessions?.autoTrack) {
         session = generateAutoTrackingSession(this.options?.sessions?.timeout)
-        this.sessionStore.set(this.seshKey, session)
+        if (this.options.sessions?.enrich && event) {
+          session.enrichment = {
+            sessionIndex: 0,
+            eventIndex: 0,
+            previousSessionId: null,
+            firstEventId: event.messageId,
+            firstEventTimestamp: timestampToISOString(event.timestamp),
+          }
+        }
+        this.saveSessionAfterEvent(session, event)
         return session
       }
       return null
     }
 
     if (session?.autoTrack && hasSessionExpired(session.expiresAt!)) {
+      const previousSession = session
       session = generateAutoTrackingSession(this.options?.sessions?.timeout)
-      this.sessionStore.set(this.seshKey, session)
+      if (this.options.sessions?.enrich && event) {
+        session.enrichment = {
+          sessionIndex: previousSession.enrichment
+            ? previousSession.enrichment.sessionIndex + 1
+            : 0,
+          eventIndex: 0,
+          previousSessionId: previousSession.id ?? null,
+          firstEventId: event.messageId,
+          firstEventTimestamp: timestampToISOString(event.timestamp),
+        }
+      }
+      this.saveSessionAfterEvent(session, event)
       return session
     }
 
     const isManualSessionStart = session?.manualTrack && session?.sessionStart
     session = updateSessionExpiration(session)
-    this.sessionStore.set(this.seshKey, session)
+    this.saveSessionAfterEvent(session, event)
     return {
       ...session,
       ...(isManualSessionStart ? { sessionStart: true } : {}),
     }
   }
 
-  getAndUpdateSession(): SessionContext | null {
-    const sessionInfo = this.getAndUpdateSessionInfo()
+  getAndUpdateSession(event?: SessionEvent): SessionContext | null {
+    const sessionInfo = this.getAndUpdateSessionInfo(event)
     const session: SessionContext = {}
     if (sessionInfo?.id) session.sessionId = sessionInfo.id
     if (sessionInfo?.sessionStart)
       session.sessionStart = sessionInfo.sessionStart
+
+    const enrichment = sessionInfo?.enrichment
+    if (
+      this.options.sessions?.enrich &&
+      enrichment &&
+      event &&
+      session.sessionId != null
+    ) {
+      session.session = {
+        ...enrichment,
+        sessionId: session.sessionId,
+        ...(session.sessionStart ? { sessionStart: true } : {}),
+      }
+    }
+
     return session
   }
 
