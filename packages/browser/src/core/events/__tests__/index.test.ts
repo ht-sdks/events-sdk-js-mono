@@ -497,20 +497,77 @@ describe('Event Factory', () => {
         firstEventId: event1.messageId,
         firstEventTimestamp: timestamp.toISOString(),
       })
+    })
+
+    it('links the next session to the preceding session after reset', () => {
+      jest.useFakeTimers().setSystemTime(new Date('2026-11-20T12:00:00.000Z'))
+      try {
+        user = new User({ sessions: { enrich: true } })
+        factory = new EventFactory(user)
+        const previousSessionId = Date.now()
+        const beforeReset = factory.track('Before reset')
+        expect(beforeReset.context?.session).toMatchObject({
+          sessionId: previousSessionId,
+          sessionIndex: 0,
+        })
+
+        user.reset()
+        expect(user.sessionId()).toBeNull()
+
+        jest.setSystemTime(previousSessionId + 1)
+        const afterReset = factory.track('After reset')
+        const sessionId = Date.now()
+        expect(afterReset.context).toMatchObject({
+          sessionId,
+          sessionStart: true,
+        })
+        expect(afterReset.context?.session).toEqual({
+          sessionId,
+          sessionStart: true,
+          sessionIndex: 1,
+          eventIndex: 0,
+          previousSessionId,
+          firstEventId: afterReset.messageId,
+          firstEventTimestamp: new Date(sessionId).toISOString(),
+        })
+      } finally {
+        jest.useRealTimers()
+      }
+    })
+
+    it('consumes retained history when starting a manual session after reset', () => {
+      user = new User({ sessions: { enrich: true } })
+      factory = new EventFactory(user)
+      const previous = factory.track('Before reset')
+      const historyKey = 'htjs_sesh_history'
 
       user.reset()
+      expect(user.sessionId()).toBeNull()
+      expect(localStorage.getItem(historyKey)).not.toBeNull()
 
-      // const event3 = factory.track('Third event')
+      const sessionId = 1234567890
+      user.startManualSession(sessionId)
+      expect(user.sessionId()).toBe(sessionId)
+      const retainedHistory = localStorage.getItem(historyKey)
 
-      // expect(event3.context?.session).toEqual({
-      //   sessionId: event1.context?.sessionId,
-      //   sessionStart: true,
-      //   sessionIndex: 1,
-      //   eventIndex: 0,
-      //   previousSessionId: event1.context?.sessionId,
-      //   firstEventId: event1.messageId,
-      //   firstEventTimestamp: timestamp,
-      // })
+      const timestamp = '2026-11-20T12:00:00.000Z'
+      const first = factory.track(
+        'First manual event after reset',
+        {},
+        { timestamp }
+      )
+      expect({ session: first.context?.session, retainedHistory }).toEqual({
+        session: {
+          sessionId,
+          sessionStart: true,
+          sessionIndex: 1,
+          eventIndex: 0,
+          previousSessionId: previous.context?.sessionId,
+          firstEventId: first.messageId,
+          firstEventTimestamp: timestamp,
+        },
+        retainedHistory: null,
+      })
     })
 
     it('enriches a manual session started after an automatic session', () => {
