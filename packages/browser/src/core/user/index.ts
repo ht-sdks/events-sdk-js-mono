@@ -325,7 +325,7 @@ export class User {
   }
 
   endManualSession() {
-    this.sessionStore.clear(this.seshKey)
+    this.clearActiveSession()
   }
 
   private saveSessionAfterEvent(

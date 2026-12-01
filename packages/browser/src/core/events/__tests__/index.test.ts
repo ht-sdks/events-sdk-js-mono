@@ -600,6 +600,45 @@ describe('Event Factory', () => {
       expect(second.context?.session).toEqual({ ...session, eventIndex: 1 })
     })
 
+    it.each([true, false])(
+      'preserves history after endSession with autoTrack set to %s',
+      (autoTrack) => {
+        user = new User({ sessions: { autoTrack, enrich: true } })
+        factory = new EventFactory(user)
+
+        const previousSessionId = 1234567890
+        user.startManualSession(previousSessionId)
+        const beforeEnd = factory.track('Before ending the manual session')
+        expect(beforeEnd.context?.session).toMatchObject({
+          sessionId: previousSessionId,
+          sessionIndex: 0,
+        })
+
+        user.endManualSession()
+        expect(user.sessionId()).toBeNull()
+
+        const manualSessionId = 1234567891
+        if (!autoTrack) {
+          const untracked = factory.track('After end with autoTrack disabled')
+          expect(untracked.context?.sessionId).toBeUndefined()
+          expect(untracked.context?.session).toBeUndefined()
+          expect(user.sessionId()).toBeNull()
+          user.startManualSession(manualSessionId)
+        }
+
+        const next = factory.track('First event in the next session')
+        expect(next.context?.sessionId).not.toBe(previousSessionId)
+        expect(next.context?.session).toMatchObject({
+          sessionId: autoTrack ? expect.any(Number) : manualSessionId,
+          sessionStart: true,
+          sessionIndex: 1,
+          eventIndex: 0,
+          previousSessionId,
+          firstEventId: next.messageId,
+        })
+      }
+    )
+
     it('keeps the preceding session when replacing a pending manual session', () => {
       user = new User({ sessions: { enrich: true } })
       factory = new EventFactory(user)
