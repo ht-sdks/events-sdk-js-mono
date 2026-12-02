@@ -138,6 +138,10 @@ export abstract class CoreEventQueue<
     return this.queue.length === 0
   }
 
+  protected shouldDeferDelivery(): boolean {
+    return true
+  }
+
   private scheduleFlush(timeout = 500): void {
     if (this.flushing) {
       return
@@ -297,14 +301,15 @@ export abstract class CoreEventQueue<
       ctx.event.integrations ?? {}
     )
 
-    await new Promise((resolve, reject) => {
-      setTimeout(() => {
-        const attempts = destinations.map((destination) =>
-          attempt(ctx, destination)
-        )
-        Promise.all(attempts).then(resolve).catch(reject)
-      }, 0)
-    })
+    const deliverDestinations = () =>
+      Promise.all(destinations.map((destination) => attempt(ctx, destination)))
+    if (this.shouldDeferDelivery()) {
+      await new Promise((resolve, reject) => {
+        setTimeout(() => deliverDestinations().then(resolve, reject), 0)
+      })
+    } else {
+      await deliverDestinations()
+    }
 
     ctx.stats.increment('message_delivered')
 

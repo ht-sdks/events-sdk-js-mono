@@ -9,7 +9,8 @@ env:
 
 jobs:
   ci:
-    runs-on: ubuntu-latest
+    # Playwright Chromium in the Node 22 job requires a supported Ubuntu image.
+    runs-on: ${{ matrix.node-version == 22 && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       matrix:
         node-version: [22, 24, 26]
@@ -39,3 +40,9 @@ jobs:
         working-directory: packages/browser
 
       - run: npm run test
+
+      - name: Test Browser navigation in Chromium
+        if: matrix.node-version == 22
+        run: |
+          npx playwright install --with-deps chromium
+          node --test packages/browser/e2e-tests/pagehide.test.cjs

@@ -6,6 +6,7 @@ import { Context } from '../../core/context'
 import { Plugin } from '../../core/plugin'
 import { PriorityQueue } from '../../lib/priority-queue'
 import { PersistedPriorityQueue } from '../../lib/priority-queue/persisted'
+import { isPageHiding } from '../../lib/on-page-change'
 import { toFacade } from '../../lib/to-facade'
 import batch, { BatchingDispatchConfig } from './batched-dispatcher'
 import standard, { StandardDispatcherConfig } from './fetch-dispatcher'
@@ -80,6 +81,10 @@ export function hightouchio(
   const client = standard(deliveryStrategy?.config as StandardDispatcherConfig)
 
   async function send(ctx: Context): Promise<Context> {
+    if (isPageHiding() && buffer instanceof PersistedPriorityQueue) {
+      buffer.checkpointPending(ctx)
+    }
+
     if (isOffline()) {
       buffer.push(ctx)
       // eslint-disable-next-line @typescript-eslint/no-use-before-define
