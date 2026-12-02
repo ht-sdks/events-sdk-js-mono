@@ -88,6 +88,7 @@ describe('user anonymousId migration', () => {
         id: sessionId,
         manualTrack: true,
         sessionStart: true,
+        pendingEnrichment: { sessionIndex: 0, previousSessionId: null },
       })
 
       // first call sets it as the start of the session
@@ -125,6 +126,10 @@ describe('user anonymousId migration', () => {
         id: newSession?.sessionId,
         manualTrack: true,
         sessionStart: true,
+        pendingEnrichment: {
+          sessionIndex: 0,
+          previousSessionId: session?.sessionId,
+        },
       })
 
       // ending the manual session should return to auto track

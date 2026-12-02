@@ -23,6 +23,8 @@ import { Timestamp } from '@ht-sdks/events-sdk-js-core'
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import { timestampToISOString } from '../timestamp'
+
 export type SessionInfo = {
   autoTrack?: boolean
   manualTrack?: boolean
@@ -48,7 +50,7 @@ export type SessionEnrichment = {
   eventIndex: number
   previousSessionId: number | null
   firstEventId: string
-  firstEventTimestamp: Timestamp
+  firstEventTimestamp: string
 }
 
 export type SessionHistory = Pick<
@@ -58,7 +60,22 @@ export type SessionHistory = Pick<
 
 export type SessionEvent = {
   messageId: string
-  timestamp: Timestamp
+  timestamp?: Timestamp
+}
+
+export const createSessionEnrichment = (
+  history: SessionHistory,
+  event: SessionEvent
+): SessionEnrichment | undefined => {
+  const firstEventTimestamp = timestampToISOString(event.timestamp)
+  if (typeof firstEventTimestamp !== 'string') return
+
+  return {
+    ...history,
+    eventIndex: 0,
+    firstEventId: event.messageId,
+    firstEventTimestamp,
+  }
 }
 
 /**

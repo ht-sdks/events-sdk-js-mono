@@ -2,12 +2,14 @@ import uuid from '@lukeed/uuid'
 import { range, uniq } from 'lodash'
 import { EventFactory } from '..'
 import { getDefaultPageContext } from '../../page'
+import { CookieStorage } from '../../storage'
 import { User } from '../../user'
 import { HightouchEvent, Options } from '../interfaces'
 
 describe('Event Factory', () => {
   let user: User
   let factory: EventFactory
+  const historyKey = 'htjs_sesh_history'
 
   const shoes = { product: 'shoes', total: '$35', category: 'category' }
   const shopper = { totalSpent: 100 }
@@ -19,6 +21,8 @@ describe('Event Factory', () => {
   beforeEach(() => {
     user = new User({ sessions: { autoTrack: false } })
     user.reset()
+    localStorage.removeItem(historyKey)
+    new CookieStorage().remove(historyKey)
     factory = new EventFactory(user)
     defaultContext.page = getDefaultPageContext()
   })
@@ -499,48 +503,120 @@ describe('Event Factory', () => {
       })
     })
 
-    it('links the next session to the preceding session after reset', () => {
-      jest.useFakeTimers().setSystemTime(new Date('2026-11-20T12:00:00.000Z'))
-      try {
-        user = new User({ sessions: { enrich: true } })
-        factory = new EventFactory(user)
-        const previousSessionId = Date.now()
-        const beforeReset = factory.track('Before reset')
-        expect(beforeReset.context?.session).toMatchObject({
-          sessionId: previousSessionId,
-          sessionIndex: 0,
-        })
+    it('resumes session enrichment from storage in a new instance', () => {
+      const options = { sessions: { enrich: true } }
+      const timestamp = '2026-11-20T12:00:00.000Z'
+      const original = new EventFactory(new User(options))
+      const first = original.track('First event', {}, { timestamp })
+      const next = new EventFactory(new User(options)).track('After reload')
 
-        user.reset()
-        expect(user.sessionId()).toBeNull()
-
-        jest.setSystemTime(previousSessionId + 1)
-        const afterReset = factory.track('After reset')
-        const sessionId = Date.now()
-        expect(afterReset.context).toMatchObject({
-          sessionId,
-          sessionStart: true,
-        })
-        expect(afterReset.context?.session).toEqual({
-          sessionId,
-          sessionStart: true,
-          sessionIndex: 1,
-          eventIndex: 0,
-          previousSessionId,
-          firstEventId: afterReset.messageId,
-          firstEventTimestamp: new Date(sessionId).toISOString(),
-        })
-      } finally {
-        jest.useRealTimers()
-      }
+      expect(first.context?.session?.eventIndex).toBe(0)
+      expect(next.context?.sessionId).toBe(first.context?.sessionId)
+      expect(next.context?.session).toEqual({
+        sessionId: first.context?.sessionId,
+        sessionIndex: 0,
+        eventIndex: 1,
+        previousSessionId: null,
+        firstEventId: first.messageId,
+        firstEventTimestamp: timestamp,
+      })
     })
+
+    it.each([undefined, false, true])(
+      'counts flat events when a session starts with enrich set to %s',
+      (enrich) => {
+        const optedIn = { sessions: { enrich: true } }
+        const original = new EventFactory(
+          new User(enrich === undefined ? undefined : { sessions: { enrich } })
+        )
+        const timestamp = '2026-11-20T12:00:00.000Z'
+        const first = original.track('First event', {}, { timestamp })
+        const second = new EventFactory(new User()).track('Second event')
+        const third = new EventFactory(new User(optedIn)).track(
+          'Enriched event'
+        )
+
+        if (enrich) {
+          expect(first.context?.session?.eventIndex).toBe(0)
+        } else {
+          expect(first.context?.session).toBeUndefined()
+        }
+        expect(second.context?.sessionId).toBe(first.context?.sessionId)
+        expect(second.context?.session).toBeUndefined()
+        expect(third.context?.sessionId).toBe(first.context?.sessionId)
+        expect(third.context?.session).toMatchObject({
+          eventIndex: 2,
+          firstEventId: first.messageId,
+          firstEventTimestamp: timestamp,
+        })
+      }
+    )
+
+    it.each([undefined, new Date(NaN)])(
+      'keeps session context flat with a first event timestamp of %s',
+      (timestamp) => {
+        const original = new EventFactory(new User())
+        const first = original.track('First event', {}, { timestamp })
+        const optedIn = new EventFactory(
+          new User({ sessions: { enrich: true } })
+        )
+        const next = optedIn.track('Next event')
+
+        expect(first.context?.sessionId).toEqual(expect.any(Number))
+        expect(first.context?.session).toBeUndefined()
+        expect(next.context?.sessionId).toBe(first.context?.sessionId)
+        expect(next.context?.session).toBeUndefined()
+      }
+    )
+
+    it.each([true, false])(
+      'links the next session after reset with enrich set to %s',
+      (enrich) => {
+        jest.useFakeTimers().setSystemTime(new Date('2026-11-20T12:00:00.000Z'))
+        try {
+          user = new User({ sessions: { autoTrack: true, enrich } })
+          factory = new EventFactory(user)
+          const previousSessionId = Date.now()
+          const beforeReset = factory.track('Before reset')
+          expect(beforeReset.context?.sessionId).toBe(previousSessionId)
+          if (enrich) {
+            expect(beforeReset.context?.session?.sessionIndex).toBe(0)
+          } else {
+            expect(beforeReset.context?.session).toBeUndefined()
+          }
+
+          user.reset()
+          expect(user.sessionId()).toBeNull()
+
+          jest.setSystemTime(previousSessionId + 1)
+          const optedIn = new EventFactory(
+            new User({ sessions: { enrich: true } })
+          )
+          const afterReset = optedIn.track('After reset')
+          const sessionId = Date.now()
+          expect(afterReset.context).toMatchObject({
+            sessionId,
+            sessionStart: true,
+          })
+          expect(afterReset.context?.session).toEqual({
+            sessionId,
+            sessionStart: true,
+            sessionIndex: 1,
+            eventIndex: 0,
+            previousSessionId,
+            firstEventId: afterReset.messageId,
+            firstEventTimestamp: new Date(sessionId).toISOString(),
+          })
+        } finally {
+          jest.useRealTimers()
+        }
+      }
+    )
 
     it('consumes retained history when starting a manual session after reset', () => {
       user = new User({ sessions: { enrich: true } })
       factory = new EventFactory(user)
       const previous = factory.track('Before reset')
-      const historyKey = 'htjs_sesh_history'
-
       user.reset()
       expect(user.sessionId()).toBeNull()
       expect(localStorage.getItem(historyKey)).not.toBeNull()
@@ -658,25 +734,34 @@ describe('Event Factory', () => {
       })
     })
 
-    it('keeps a manual session flat when its first event is processed with enrichment off', () => {
-      user = new User({ sessions: { enrich: true } })
-      factory = new EventFactory(user)
+    it('captures the first manual event with enrichment off', () => {
+      user = new User({ sessions: { autoTrack: false } })
       const sessionId = 1234567890
       user.startManualSession(sessionId)
 
-      const optedOut = new EventFactory(new User())
-      const first = optedOut.track('First manual event')
+      const timestamp = '2026-11-20T12:00:00.000Z'
+      const optedOut = new EventFactory(user)
+      const first = optedOut.track('First manual event', {}, { timestamp })
       expect(first.context).toMatchObject({ sessionId, sessionStart: true })
       expect(first.context?.session).toBeUndefined()
 
       const stored = JSON.parse(localStorage.getItem('htjs_sesh') ?? '{}')
-      expect(stored).not.toHaveProperty('enrichment')
       expect(stored).not.toHaveProperty('pendingEnrichment')
 
-      const second = factory.track('Second manual event')
+      const optedIn = new EventFactory(
+        new User({ sessions: { autoTrack: false, enrich: true } })
+      )
+      const second = optedIn.track('Second manual event')
       expect(second.context?.sessionId).toBe(sessionId)
       expect(second.context?.sessionStart).toBeUndefined()
-      expect(second.context?.session).toBeUndefined()
+      expect(second.context?.session).toEqual({
+        sessionId,
+        sessionIndex: 0,
+        eventIndex: 1,
+        previousSessionId: null,
+        firstEventId: first.messageId,
+        firstEventTimestamp: timestamp,
+      })
     })
 
     it.each([
@@ -696,12 +781,19 @@ describe('Event Factory', () => {
     it('starts enrichment at the next session boundary and links later sessions', () => {
       jest.useFakeTimers()
       try {
-        const expiresAfter = 30 * 60 * 1000 + 1
-        const legacy = new EventFactory(new User()).track('Before opting in')
-        const legacyId = legacy.context?.sessionId
-        expect(legacyId).toEqual(expect.any(Number))
-        expect(legacy.context?.sessionStart).toBe(true)
-        expect(legacy.context?.session).toBeUndefined()
+        const timeout = 30 * 60 * 1000
+        const expiresAfter = timeout + 1
+        const legacyId = Date.now()
+        localStorage.setItem(
+          'htjs_sesh',
+          JSON.stringify({
+            id: legacyId,
+            autoTrack: true,
+            timeout,
+            expiresAt: legacyId + timeout,
+            sessionStart: false,
+          })
+        )
 
         const optedIn = new EventFactory(
           new User({ sessions: { enrich: true } })
@@ -722,14 +814,20 @@ describe('Event Factory', () => {
         })
 
         jest.setSystemTime(Date.now() + expiresAfter)
-        const next = optedIn.track('Next enriched session')
-        expect(next.context?.session).toMatchObject({
+        const flat = new EventFactory(new User()).track('Flat rotation')
+        expect(flat.context).toMatchObject({
           sessionId: Date.now(),
           sessionStart: true,
+        })
+        expect(flat.context?.session).toBeUndefined()
+
+        const next = optedIn.track('Opt in after rotation')
+        expect(next.context?.session).toMatchObject({
+          sessionId: flat.context?.sessionId,
           sessionIndex: 1,
-          eventIndex: 0,
+          eventIndex: 1,
           previousSessionId: first.context?.sessionId,
-          firstEventId: next.messageId,
+          firstEventId: flat.messageId,
         })
       } finally {
         jest.useRealTimers()

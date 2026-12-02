@@ -269,7 +269,7 @@ export class EventFactory {
 
     const session = this.user.getAndUpdateSession({
       messageId: newEvent.messageId!,
-      timestamp: newEvent.timestamp!,
+      timestamp: newEvent.timestamp,
     })
     if (session != null) {
       newEvent.context = {
