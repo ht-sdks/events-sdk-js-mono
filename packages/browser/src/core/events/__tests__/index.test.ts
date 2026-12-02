@@ -522,6 +522,43 @@ describe('Event Factory', () => {
       })
     })
 
+    it('keeps session metadata in memory when persistence is disabled', () => {
+      const options = { persist: false, sessions: { enrich: true } }
+      user = new User(options)
+      factory = new EventFactory(user)
+      const cookies = new CookieStorage()
+
+      const first = factory.track('First event')
+      const second = factory.track('Second event')
+      const sessionId = first.context?.sessionId
+      expect(second.context?.session).toMatchObject({
+        sessionId,
+        eventIndex: 1,
+        firstEventId: first.messageId,
+      })
+      expect(localStorage.getItem('htjs_sesh')).toBeNull()
+      expect(cookies.get('htjs_sesh')).toBeNull()
+
+      user.reset()
+      expect(user.sessionId()).toBeNull()
+      expect(localStorage.getItem(historyKey)).toBeNull()
+      expect(cookies.get(historyKey)).toBeNull()
+
+      const next = factory.track('After reset')
+      expect(next.context?.session).toMatchObject({
+        previousSessionId: sessionId,
+        sessionIndex: 1,
+        eventIndex: 0,
+      })
+
+      const fresh = new EventFactory(new User(options)).track('New instance')
+      expect(fresh.context?.session).toMatchObject({
+        previousSessionId: null,
+        sessionIndex: 0,
+        eventIndex: 0,
+      })
+    })
+
     it.each([undefined, false, true])(
       'counts flat events when a session starts with enrich set to %s',
       (enrich) => {
@@ -776,6 +813,46 @@ describe('Event Factory', () => {
       expect(event.context?.sessionId).toBeUndefined()
       expect(event.context?.sessionStart).toBeUndefined()
       expect(event.context?.session).toBeUndefined()
+    })
+
+    it('keeps a legacy manual session flat until an explicit session start', () => {
+      jest.useFakeTimers()
+      try {
+        const legacyId = 1234567890
+        localStorage.setItem(
+          'htjs_sesh',
+          JSON.stringify({
+            id: legacyId,
+            manualTrack: true,
+            sessionStart: false,
+          })
+        )
+        user = new User({ sessions: { autoTrack: false, enrich: true } })
+        factory = new EventFactory(user)
+
+        const active = factory.track('Legacy manual session')
+        expect(active.context?.sessionId).toBe(legacyId)
+        expect(active.context?.session).toBeUndefined()
+
+        jest.setSystemTime(Date.now() + 60 * 60 * 1000)
+        const idle = factory.track('Legacy manual session after inactivity')
+        expect(idle.context?.sessionId).toBe(legacyId)
+        expect(idle.context?.session).toBeUndefined()
+
+        const sessionId = 1234567891
+        user.startManualSession(sessionId)
+        const next = factory.track('First event in the new manual session')
+        expect(next.context?.session).toMatchObject({
+          sessionId,
+          sessionStart: true,
+          sessionIndex: 0,
+          eventIndex: 0,
+          previousSessionId: legacyId,
+          firstEventId: next.messageId,
+        })
+      } finally {
+        jest.useRealTimers()
+      }
     })
 
     it('starts enrichment at the next session boundary and links later sessions', () => {
