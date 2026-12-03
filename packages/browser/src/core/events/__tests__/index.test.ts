@@ -503,24 +503,33 @@ describe('Event Factory', () => {
       })
     })
 
-    it('resumes session enrichment from storage in a new instance', () => {
-      const options = { sessions: { enrich: true } }
-      const timestamp = '2026-11-20T12:00:00.000Z'
-      const original = new EventFactory(new User(options))
-      const first = original.track('First event', {}, { timestamp })
-      const next = new EventFactory(new User(options)).track('After reload')
+    it.each([
+      '2026-11-20T12:00:00.000Z',
+      '2026-11-20T07:00:00.123456-05:00',
+      '2024-02-29T12:00:00+0530',
+    ])(
+      'preserves the first event timestamp %s across SDK instances',
+      (timestamp) => {
+        const options = { sessions: { enrich: true } }
+        const original = new EventFactory(new User(options))
+        const first = original.track('First event', {}, { timestamp })
+        const next = new EventFactory(new User(options)).track('After reload')
 
-      expect(first.context?.session?.eventIndex).toBe(0)
-      expect(next.context?.sessionId).toBe(first.context?.sessionId)
-      expect(next.context?.session).toEqual({
-        sessionId: first.context?.sessionId,
-        sessionIndex: 0,
-        eventIndex: 1,
-        previousSessionId: null,
-        firstEventId: first.messageId,
-        firstEventTimestamp: timestamp,
-      })
-    })
+        expect(first.context?.session).toMatchObject({
+          eventIndex: 0,
+          firstEventTimestamp: timestamp,
+        })
+        expect(next.context?.sessionId).toBe(first.context?.sessionId)
+        expect(next.context?.session).toEqual({
+          sessionId: first.context?.sessionId,
+          sessionIndex: 0,
+          eventIndex: 1,
+          previousSessionId: null,
+          firstEventId: first.messageId,
+          firstEventTimestamp: timestamp,
+        })
+      }
+    )
 
     it('keeps session metadata in memory when persistence is disabled', () => {
       const options = { persist: false, sessions: { enrich: true } }
@@ -592,7 +601,15 @@ describe('Event Factory', () => {
       }
     )
 
-    it.each([undefined, new Date(NaN)])(
+    it.each([
+      undefined,
+      new Date(NaN),
+      'not-a-date',
+      '2026-11-20T12:00:00.000',
+      '2026-11-20',
+      '2026-02-30T12:00:00Z',
+      '2026-11-20T12:00:00+25:00',
+    ])(
       'keeps session context flat with a first event timestamp of %s',
       (timestamp) => {
         const original = new EventFactory(
