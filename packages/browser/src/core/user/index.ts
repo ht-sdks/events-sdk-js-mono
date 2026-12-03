@@ -313,9 +313,11 @@ export class User {
       return
     }
     const session = generateManualTrackingSession(sessionId)
-    session.pendingEnrichment = this.nextSessionHistory(
-      this.sessionStore.get(this.seshKey)
-    )
+    if (this.options.sessions?.enrich) {
+      session.pendingEnrichment = this.nextSessionHistory(
+        this.sessionStore.get(this.seshKey)
+      )
+    }
     this.sessionStore.clear(this.seshKey)
     this.sessionStore.set(this.seshKey, session)
     this.sessionStore.clear(sessionHistoryKey)
@@ -331,7 +333,7 @@ export class User {
   ): void {
     const enrichment = session.enrichment
 
-    if (event && enrichment) {
+    if (this.options.sessions?.enrich && event && enrichment) {
       this.sessionStore.set(this.seshKey, {
         ...session,
         enrichment: {
@@ -361,7 +363,7 @@ export class User {
     ) {
       const previousSession = session
       session = generateAutoTrackingSession(options?.timeout)
-      if (event) {
+      if (options?.enrich && event) {
         session.enrichment = createSessionEnrichment(
           this.nextSessionHistory(previousSession),
           event
@@ -374,7 +376,7 @@ export class User {
 
     const isManualSessionStart = session?.manualTrack && session?.sessionStart
     if (isManualSessionStart && session.pendingEnrichment) {
-      if (event) {
+      if (options?.enrich && event) {
         session.enrichment = createSessionEnrichment(
           session.pendingEnrichment,
           event
@@ -412,8 +414,11 @@ export class User {
 
   private clearActiveSession(): void {
     const active = this.sessionStore.get(this.seshKey)
-    if (active) {
+    const enrich = this.options.sessions?.enrich
+    if (enrich && active) {
       this.sessionStore.set(sessionHistoryKey, this.nextSessionHistory(active))
+    } else if (!enrich) {
+      this.sessionStore.clear(sessionHistoryKey)
     }
 
     this.sessionStore.clear(this.seshKey)
