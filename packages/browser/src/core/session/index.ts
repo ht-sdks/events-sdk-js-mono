@@ -32,6 +32,7 @@ export type SessionInfo = {
   expiresAt?: number
   id?: number
   sessionStart?: boolean
+  sessionIndex?: number
   enrichment?: SessionEnrichment
   pendingEnrichment?: SessionHistory
 }

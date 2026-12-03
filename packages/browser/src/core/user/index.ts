@@ -327,6 +327,17 @@ export class User {
     this.clearActiveSession()
   }
 
+  private initializeSessionEnrichment(
+    session: SessionInfo,
+    history: SessionHistory,
+    event: SessionEvent
+  ): void {
+    session.enrichment = createSessionEnrichment(history, event)
+    if (!session.enrichment) {
+      session.sessionIndex = history.sessionIndex
+    }
+  }
+
   private saveSessionAfterEvent(
     session: SessionInfo,
     event?: SessionEvent
@@ -364,7 +375,8 @@ export class User {
       const previousSession = session
       session = generateAutoTrackingSession(options?.timeout)
       if (options?.enrich && event) {
-        session.enrichment = createSessionEnrichment(
+        this.initializeSessionEnrichment(
+          session,
           this.nextSessionHistory(previousSession),
           event
         )
@@ -377,7 +389,8 @@ export class User {
     const isManualSessionStart = session?.manualTrack && session?.sessionStart
     if (isManualSessionStart && session.pendingEnrichment) {
       if (options?.enrich && event) {
-        session.enrichment = createSessionEnrichment(
+        this.initializeSessionEnrichment(
+          session,
           session.pendingEnrichment,
           event
         )
@@ -398,8 +411,10 @@ export class User {
     }
 
     if (previous) {
+      const sessionIndex =
+        previous.enrichment?.sessionIndex ?? previous.sessionIndex ?? -1
       return {
-        sessionIndex: (previous.enrichment?.sessionIndex ?? -1) + 1,
+        sessionIndex: sessionIndex + 1,
         previousSessionId: previous.id ?? null,
       }
     }

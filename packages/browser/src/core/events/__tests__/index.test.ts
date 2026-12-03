@@ -628,6 +628,37 @@ describe('Event Factory', () => {
       }
     )
 
+    it('preserves the session index across a session with an invalid first timestamp', () => {
+      jest.useFakeTimers()
+      try {
+        const timeout = 10_000
+        const options = { sessions: { autoTrack: true, enrich: true, timeout } }
+        factory = new EventFactory(new User(options))
+
+        const first = factory.track('Session A')
+        expect(first.context?.session?.sessionIndex).toBe(0)
+
+        jest.setSystemTime(Date.now() + timeout + 1)
+        const flat = factory.track('Session B', {}, { timestamp: 'not-a-date' })
+        expect(flat.context).toMatchObject({
+          sessionId: Date.now(),
+          sessionStart: true,
+        })
+        expect(flat.context?.session).toBeUndefined()
+
+        jest.setSystemTime(Date.now() + timeout + 1)
+        const next = new EventFactory(new User(options)).track('Session C')
+        expect(next.context?.session).toMatchObject({
+          sessionId: Date.now(),
+          sessionIndex: 2,
+          eventIndex: 0,
+          previousSessionId: flat.context?.sessionId,
+        })
+      } finally {
+        jest.useRealTimers()
+      }
+    })
+
     it.each([true, false])(
       'retains session history across reset only when enrichment is enabled (%s)',
       (enrich) => {
