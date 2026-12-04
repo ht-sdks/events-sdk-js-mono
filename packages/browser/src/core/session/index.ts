@@ -1,6 +1,8 @@
 // https://github.com/rudderlabs/rudder-sdk-js/blob/3a818accd24e6b3667c75a6b60fb12aba36bdf7e/packages/analytics-js/LICENSE
 // MIT License
 
+import { Timestamp } from '@ht-sdks/events-sdk-js-core'
+
 // Copyright (c) 2021 RudderStack
 
 // Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -21,6 +23,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import { timestampToISOString } from '../timestamp'
+
 export type SessionInfo = {
   autoTrack?: boolean
   manualTrack?: boolean
@@ -28,11 +32,51 @@ export type SessionInfo = {
   expiresAt?: number
   id?: number
   sessionStart?: boolean
+  sessionIndex?: number
+  enrichment?: SessionEnrichment
+  pendingEnrichment?: SessionHistory
 }
 
-export type SessionContext = {
+export type BaseSessionContext = {
   sessionId?: number
   sessionStart?: boolean
+}
+
+export type SessionContext = BaseSessionContext & {
+  session?: BaseSessionContext & SessionEnrichment
+}
+
+export type SessionEnrichment = {
+  sessionIndex: number
+  eventIndex: number
+  previousSessionId: number | null
+  firstEventId: string
+  firstEventTimestamp: string
+}
+
+export type SessionHistory = Pick<
+  SessionEnrichment,
+  'sessionIndex' | 'previousSessionId'
+>
+
+export type SessionEvent = {
+  messageId: string
+  timestamp?: Timestamp
+}
+
+export const createSessionEnrichment = (
+  history: SessionHistory,
+  event: SessionEvent
+): SessionEnrichment | undefined => {
+  const firstEventTimestamp = timestampToISOString(event.timestamp)
+  if (typeof firstEventTimestamp !== 'string') return
+
+  return {
+    ...history,
+    eventIndex: 0,
+    firstEventId: event.messageId,
+    firstEventTimestamp,
+  }
 }
 
 /**

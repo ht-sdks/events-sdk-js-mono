@@ -15,7 +15,10 @@ import {
 import { decryptRudderValue, decryptRudderHtValue } from './migrate'
 import {
   SessionContext,
+  SessionEvent,
+  SessionHistory,
   SessionInfo,
+  createSessionEnrichment,
   generateAutoTrackingSession,
   generateManualTrackingSession,
   hasSessionExpired,
@@ -50,6 +53,7 @@ export interface UserOptions {
   sessions?: {
     autoTrack?: boolean
     timeout?: number // milliseconds
+    enrich?: boolean
   }
 
   /**
@@ -74,6 +78,7 @@ const defaults = {
 }
 
 const sessionKey = 'htjs_sesh'
+const sessionHistoryKey = 'htjs_sesh_history'
 const anonymousIdKey = 'htjs_anonymous_id'
 const rudderHtAnonymousIdKey = 'htev_anonymous_id'
 const segmentAnonymousIdKey = 'ajs_anonymous_id'
@@ -85,7 +90,7 @@ export class User {
   private idKey: string
   private traitsKey: string
   private anonKey: string
-  private seshKey: string
+  private seshKey: typeof sessionKey
   private cookieOptions?: CookieOptions
 
   private legacyUserStore: UniversalStorage<{
@@ -104,19 +109,34 @@ export class User {
     [k: string]: string
   }>
 
-  private sessionStore: UniversalStorage<{ [k: string]: SessionInfo }>
+  private sessionStore: UniversalStorage<{
+    [sessionKey]: SessionInfo
+    [sessionHistoryKey]: SessionHistory
+  }>
 
   options: UserOptions = {}
 
   constructor(options: UserOptions = defaults, cookieOptions?: CookieOptions) {
     this.options = { ...defaults, ...options }
+
+    const sessions = options.sessions
+    if (
+      sessions?.enrich !== undefined &&
+      sessions.autoTrack === undefined &&
+      sessions.timeout === undefined
+    ) {
+      this.options.sessions = {
+        ...sessions,
+        autoTrack: defaults.sessions.autoTrack,
+      }
+    }
+
     this.cookieOptions = cookieOptions
 
     this.idKey = options.cookie?.key ?? defaults.cookie.key
     this.traitsKey = options.localStorage?.key ?? defaults.localStorage.key
     this.anonKey = anonymousIdKey
     this.seshKey = sessionKey
-
     this.identityStore = this.createStorage(this.options, cookieOptions)
 
     this.sessionStore = this.createStorage(this.options, cookieOptions)
@@ -292,48 +312,154 @@ export class User {
     if (this.options.disable) {
       return
     }
-    this.sessionStore.clear(this.seshKey)
     const session = generateManualTrackingSession(sessionId)
+    if (this.options.sessions?.enrich) {
+      session.pendingEnrichment = this.nextSessionHistory(
+        this.sessionStore.get(this.seshKey)
+      )
+    }
+    this.sessionStore.clear(this.seshKey)
     this.sessionStore.set(this.seshKey, session)
+    this.sessionStore.clear(sessionHistoryKey)
   }
 
   endManualSession() {
-    this.sessionStore.clear(this.seshKey)
+    this.clearActiveSession()
   }
 
-  private getAndUpdateSessionInfo(): SessionInfo | null {
+  private initializeSessionEnrichment(
+    session: SessionInfo,
+    history: SessionHistory,
+    event: SessionEvent
+  ): void {
+    session.enrichment = createSessionEnrichment(history, event)
+    if (!session.enrichment) {
+      session.sessionIndex = history.sessionIndex
+    }
+  }
+
+  private saveSessionAfterEvent(
+    session: SessionInfo,
+    event?: SessionEvent
+  ): void {
+    const enrichment = session.enrichment
+
+    if (this.options.sessions?.enrich && event && enrichment) {
+      this.sessionStore.set(this.seshKey, {
+        ...session,
+        enrichment: {
+          ...enrichment,
+          eventIndex: enrichment.eventIndex + 1,
+        },
+      })
+      return
+    }
+
+    this.sessionStore.set(this.seshKey, session)
+  }
+
+  private getAndUpdateSessionInfo(event?: SessionEvent): SessionInfo | null {
     if (this.options.disable) {
       return null
     }
 
     let session = this.sessionStore.getAndSync(this.seshKey)
 
-    if (session == null) {
-      if (this.options?.sessions?.autoTrack) {
-        session = generateAutoTrackingSession(this.options?.sessions?.timeout)
-        this.sessionStore.set(this.seshKey, session)
-        return session
-      }
-      return null
-    }
+    const options = this.options.sessions
+    if (session == null && !options?.autoTrack) return null
 
-    if (session?.autoTrack && hasSessionExpired(session.expiresAt!)) {
-      session = generateAutoTrackingSession(this.options?.sessions?.timeout)
-      this.sessionStore.set(this.seshKey, session)
+    if (
+      session == null ||
+      (session.autoTrack && hasSessionExpired(session.expiresAt!))
+    ) {
+      const previousSession = session
+      session = generateAutoTrackingSession(options?.timeout)
+      if (options?.enrich && event) {
+        this.initializeSessionEnrichment(
+          session,
+          this.nextSessionHistory(previousSession),
+          event
+        )
+      }
+      this.saveSessionAfterEvent(session, event)
+      this.sessionStore.clear(sessionHistoryKey)
       return session
     }
 
+    const isManualSessionStart = session?.manualTrack && session?.sessionStart
+    if (isManualSessionStart && session.pendingEnrichment) {
+      if (options?.enrich && event) {
+        this.initializeSessionEnrichment(
+          session,
+          session.pendingEnrichment,
+          event
+        )
+      }
+      delete session.pendingEnrichment
+    }
     session = updateSessionExpiration(session)
-    this.sessionStore.set(this.seshKey, session)
-    return session
+    this.saveSessionAfterEvent(session, event)
+    return {
+      ...session,
+      ...(isManualSessionStart ? { sessionStart: true } : {}),
+    }
   }
 
-  getAndUpdateSession(): SessionContext | null {
-    const sessionInfo = this.getAndUpdateSessionInfo()
+  private nextSessionHistory(previous: SessionInfo | null): SessionHistory {
+    if (previous?.sessionStart && previous.pendingEnrichment) {
+      return previous.pendingEnrichment
+    }
+
+    if (previous) {
+      const sessionIndex =
+        previous.enrichment?.sessionIndex ?? previous.sessionIndex ?? -1
+      return {
+        sessionIndex: sessionIndex + 1,
+        previousSessionId: previous.id ?? null,
+      }
+    }
+
+    return (
+      this.sessionStore.get(sessionHistoryKey) ?? {
+        sessionIndex: 0,
+        previousSessionId: null,
+      }
+    )
+  }
+
+  private clearActiveSession(): void {
+    const active = this.sessionStore.get(this.seshKey)
+    const enrich = this.options.sessions?.enrich
+    if (enrich && active) {
+      this.sessionStore.set(sessionHistoryKey, this.nextSessionHistory(active))
+    } else if (!enrich) {
+      this.sessionStore.clear(sessionHistoryKey)
+    }
+
+    this.sessionStore.clear(this.seshKey)
+  }
+
+  getAndUpdateSession(event?: SessionEvent): SessionContext | null {
+    const sessionInfo = this.getAndUpdateSessionInfo(event)
     const session: SessionContext = {}
     if (sessionInfo?.id) session.sessionId = sessionInfo.id
     if (sessionInfo?.sessionStart)
       session.sessionStart = sessionInfo.sessionStart
+
+    const enrichment = sessionInfo?.enrichment
+    if (
+      this.options.sessions?.enrich &&
+      enrichment &&
+      event &&
+      session.sessionId != null
+    ) {
+      session.session = {
+        ...enrichment,
+        sessionId: session.sessionId,
+        ...(session.sessionStart ? { sessionStart: true } : {}),
+      }
+    }
+
     return session
   }
 
@@ -352,7 +478,7 @@ export class User {
     this.logout()
     this.identityStore.clear(this.idKey)
     this.identityStore.clear(this.anonKey)
-    this.sessionStore.clear(this.seshKey)
+    this.clearActiveSession()
     this.traitsStore.clear(this.traitsKey)
   }
 
