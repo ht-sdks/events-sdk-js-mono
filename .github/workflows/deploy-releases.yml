@@ -3,6 +3,16 @@ name: Deploy Releases
 on:
   release:
     types: [published]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Validate packaging and npm OIDC without publishing
+        type: boolean
+        default: true
+      release-tag:
+        description: Proposed package release tag (for example, browser@1.6.1)
+        required: true
+        type: string
 
 env:
   HUSKY: 0
@@ -14,11 +24,42 @@ permissions:
   contents: read # This is required for actions/checkout
 
 jobs:
+  validate-dry-run:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Validate dispatch inputs
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+          TAG: ${{ inputs.release-tag }}
+        run: |
+          if [[ "$DRY_RUN" != true ]]; then
+            echo "::error::Enable dry-run for manual dispatch. Publish a GitHub Release to publish to npm."
+            exit 1
+          fi
+          if [[ ! "$TAG" =~ ^(browser|node|core|consent-tools|consent-wrapper-onetrust)@[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Enter a supported package release tag in the form package@X.Y.Z."
+            exit 1
+          fi
+
+  dry-run-browser:
+    if: inputs.dry-run && startsWith(inputs.release-tag, 'browser@')
+    needs: validate-dry-run
+    uses: ./.github/workflows/deploy-npm.template.yml
+    with:
+      name: browser
+      working-directory: packages/browser
+      tag: ${{ inputs.release-tag }}
+      dry-run: true
+
   deploy-core:
     uses: ./.github/workflows/deploy-npm.template.yml
     with:
       name: core
       working-directory: packages/core
+      tag: ${{ inputs.release-tag || github.event.release.tag_name }}
+      dry-run: ${{ inputs.dry-run == true }}
 
   deploy-browser:
     if: ${{ startsWith(github.event.release.tag_name, 'browser') }}
@@ -65,15 +106,21 @@ jobs:
     with:
       name: node
       working-directory: packages/node
+      tag: ${{ inputs.release-tag || github.event.release.tag_name }}
+      dry-run: ${{ inputs.dry-run == true }}
 
   deploy-consent-tools:
     uses: ./.github/workflows/deploy-npm.template.yml
     with:
       name: consent-tools
       working-directory: packages/consent/consent-tools
+      tag: ${{ inputs.release-tag || github.event.release.tag_name }}
+      dry-run: ${{ inputs.dry-run == true }}
 
   deploy-consent-wrapper-onetrust:
     uses: ./.github/workflows/deploy-npm.template.yml
     with:
       name: consent-wrapper-onetrust
       working-directory: packages/consent/consent-wrapper-onetrust
+      tag: ${{ inputs.release-tag || github.event.release.tag_name }}
+      dry-run: ${{ inputs.dry-run == true }}
