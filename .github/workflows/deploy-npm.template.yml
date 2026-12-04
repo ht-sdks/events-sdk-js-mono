@@ -13,9 +13,6 @@ on:
         required: false
         type: string
         default: ${{ github.event.release.tag_name || github.ref_name }}
-    secrets:
-      NPM_TOKEN:
-        required: true
     outputs:
       version:
         description: "The NPM package version"
@@ -25,6 +22,9 @@ jobs:
   deploy:
     if: ${{ startsWith(inputs.tag, inputs.name) }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       version: ${{ steps.parse_version.outputs.VERSION }}
     steps:
@@ -56,6 +56,5 @@ jobs:
       - name: Publish
         working-directory: ${{ inputs.working-directory}}
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           HUSKY: 0
         run: npm publish --access=public
