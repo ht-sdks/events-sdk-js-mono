@@ -13,9 +13,9 @@ on:
         required: false
         type: string
         default: ${{ github.event.release.tag_name || github.ref_name }}
-    secrets:
-      NPM_TOKEN:
-        required: true
+      dry-run:
+        type: boolean
+        default: false
     outputs:
       version:
         description: "The NPM package version"
@@ -23,8 +23,11 @@ on:
 
 jobs:
   deploy:
-    if: ${{ startsWith(inputs.tag, inputs.name) }}
+    if: startsWith(inputs.tag, format('{0}@', inputs.name)) && (github.event_name == 'release' || inputs.dry-run)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       version: ${{ steps.parse_version.outputs.VERSION }}
     steps:
@@ -43,19 +46,40 @@ jobs:
         id: parse_version
         env:
           TAG: ${{ inputs.tag }}
-        run: echo "VERSION=${TAG##${{ inputs.name }}@}" >> $GITHUB_OUTPUT
+        run: |
+          VERSION="${TAG#*@}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Expected a package release tag in the form package@X.Y.Z."
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Set version
         working-directory: ${{ inputs.working-directory}}
-        run: npm version ${{ steps.parse_version.outputs.VERSION }} --allow-same-version --no-commit-hooks --no-git-tag-version
+        env:
+          VERSION: ${{ steps.parse_version.outputs.VERSION }}
+        run: npm version "$VERSION" --allow-same-version --no-commit-hooks --no-git-tag-version
 
       - name: Build
         working-directory: ${{ inputs.working-directory}}
         run: npx turbo run build
 
       - name: Publish
-        working-directory: ${{ inputs.working-directory}}
+        if: github.event_name == 'release'
+        working-directory: ${{ inputs.working-directory }}
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           HUSKY: 0
         run: npm publish --access=public
+
+      - name: Dry-run npm publish
+        if: inputs.dry-run
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          HUSKY: 0
+        run: |
+          set -o pipefail
+          npm publish --access=public --dry-run --loglevel=verbose 2>&1 | tee "$RUNNER_TEMP/npm-publish-dry-run.log"
+          if ! grep -qF 'oidc Successfully retrieved and set token' "$RUNNER_TEMP/npm-publish-dry-run.log"; then
+            echo "::error::npm did not confirm a successful OIDC token exchange."
+            exit 1
+          fi
