@@ -24,6 +24,7 @@ on:
 jobs:
   deploy:
     if: startsWith(inputs.tag, format('{0}@', inputs.name)) && (github.event_name == 'release' || inputs.dry-run)
+    environment: Publish
     runs-on: ubuntu-latest
     permissions:
       contents: read
